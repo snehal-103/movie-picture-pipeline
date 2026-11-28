@@ -37,7 +37,7 @@ jobs:
       - name: Install pipenv and dependencies
         run: |
           pip install pipenv
-          pipenv install --dev
+          pipenv install --dev  --skip-lock
 
       - name: Run linter
         run: pipenv run lint
@@ -70,7 +70,7 @@ jobs:
       - name: Install pipenv and dependencies
         run: |
           pip install pipenv
-          pipenv install --dev
+          pipenv install --dev --skip-lock
 
       - name: Run unit tests
         run: pipenv run test
