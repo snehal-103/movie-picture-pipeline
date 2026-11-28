@@ -1,7 +1,7 @@
-name: Backend Continuous Integration
+name: Backend Continuous Deployment
 
 on:
-  pull_request:
+  push:
     branches:
       - main
     paths:
@@ -37,7 +37,7 @@ jobs:
       - name: Install pipenv and dependencies
         run: |
           pip install pipenv
-          pipenv install --dev  --skip-lock
+          pipenv install --dev --skip-lock
 
       - name: Run linter
         run: pipenv run lint
@@ -76,7 +76,7 @@ jobs:
         run: pipenv run test
 
   build:
-    name: Build Backend Docker Image
+    name: Build and Push Backend Image
     needs: [lint, test]
     runs-on: ubuntu-latest
     defaults:
@@ -86,5 +86,58 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
 
-      - name: Build Docker image
-        run: docker build --tag mp-backend:latest .
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
+
+      - name: Login to Amazon ECR
+        id: login-ecr
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build, tag, and push image to Amazon ECR
+        env:
+          ECR_REPO: ${{ secrets.ECR_BACKEND_REPO }}
+          IMAGE_TAG: ${{ github.sha }}
+        run: |
+          docker build -t $ECR_REPO:$IMAGE_TAG .
+          docker push $ECR_REPO:$IMAGE_TAG
+
+  deploy:
+    name: Deploy Backend to EKS
+    needs: [build]
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: starter/backend/k8s
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: us-east-1
+
+      - name: Install kustomize
+        run: |
+          if ! command -v kustomize &> /dev/null; then
+            cd /tmp
+            curl -s "https://raw.githubusercontent.com/kubernetes-sigs/kustomize/master/hack/install_kustomize.sh" | bash
+            sudo mv kustomize /usr/local/bin/
+          fi
+
+      - name: Deploy Kubernetes manifests
+        env:
+          ECR_REPO: ${{ secrets.ECR_BACKEND_REPO }}
+          IMAGE_TAG: ${{ github.sha }}
+          CLUSTER_NAME: ${{ secrets.EKS_CLUSTER_NAME }}
+        run: |
+          aws eks update-kubeconfig --name $CLUSTER_NAME --region us-east-1
+          kustomize edit set image backend=$ECR_REPO:$IMAGE_TAG
+          kustomize build | kubectl apply -f -
+          kubectl rollout status deployment/backend --timeout=180s
