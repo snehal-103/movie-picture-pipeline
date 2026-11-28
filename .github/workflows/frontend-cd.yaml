@@ -91,14 +91,14 @@ jobs:
 
       - name: Build, tag, and push image to Amazon ECR
         env:
-          ECR_REPO: ${{ secrets.ECR_FRONTEND_REPO }}
+          ECR_REGISTRY: ${{ steps.login-ecr.outputs.registry }}
           IMAGE_TAG: ${{ github.sha }}
           REACT_APP_MOVIE_API_URL: ${{ secrets.REACT_APP_MOVIE_API_URL }}
         run: |
           docker build \
             --build-arg REACT_APP_MOVIE_API_URL=$REACT_APP_MOVIE_API_URL \
-            -t $ECR_REPO:$IMAGE_TAG .
-          docker push $ECR_REPO:$IMAGE_TAG
+            -t $ECR_REGISTRY/frontend:$IMAGE_TAG .
+          docker push $ECR_REGISTRY/frontend:$IMAGE_TAG
 
   deploy:
     name: Deploy Frontend to EKS
@@ -128,11 +128,11 @@ jobs:
 
       - name: Deploy Kubernetes manifests
         env:
-          ECR_REPO: ${{ secrets.ECR_FRONTEND_REPO }}
           IMAGE_TAG: ${{ github.sha }}
-          CLUSTER_NAME: ${{ secrets.EKS_CLUSTER_NAME }}
         run: |
-          aws eks update-kubeconfig --name $CLUSTER_NAME --region us-east-1
+          ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+          ECR_REPO="${ACCOUNT_ID}.dkr.ecr.us-east-1.amazonaws.com/frontend"
+          aws eks update-kubeconfig --name cluster --region us-east-1
           kustomize edit set image frontend=$ECR_REPO:$IMAGE_TAG
           kustomize build | kubectl apply -f -
           kubectl rollout status deployment/frontend --timeout=180s
